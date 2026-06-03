@@ -108,12 +108,10 @@ func (r *ReRouter) RoundTrip(req *http.Request) (*http.Response, error) {
 
 		newReq.URL.Host = fallback
 
-		if fallback != req.URL.Host && (newReq.Host != "" || newReq.Header.Get("Host") != "") {
+		// The conditional check is done because some original requests may already have overridden the Host header,
+		// and that should not be changed by this rerouter when it is already set.
+		if fallback != req.URL.Host && (req.Host == "" || req.Host == req.URL.Host) && newReq.Header.Get("Host") == "" {
 			newReq.Host = fallback
-		}
-
-		if newReq.Header.Get("Host") != "" {
-			newReq.Header.Set("Host", fallback)
 		}
 
 		reqLogger.Debug("Performing request")

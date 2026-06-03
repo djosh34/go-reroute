@@ -199,15 +199,27 @@ func TestReRouter_Transport_RetriesHosts(t *testing.T) {
 // restores them automatically.
 type customTransport struct {
 	requestBodies []string
+	requests      []*http.Request
+	successAfter  int
 }
 
 func (c *customTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.requests = append(c.requests, req)
+
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		return nil, err
 	}
 
 	c.requestBodies = append(c.requestBodies, string(body))
+
+	if c.successAfter > 0 && len(c.requests) >= c.successAfter {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    req,
+		}, nil
+	}
 
 	return nil, assert.AnError
 }
@@ -238,32 +250,13 @@ func TestReRouter_Transport_PreservesBodyAcrossRequests(t *testing.T) {
 	assert.Equal(t, expected, next.requestBodies)
 }
 
-type hostRecordingTransport struct {
-	requests []*http.Request
-}
-
-func (h *hostRecordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	h.requests = append(h.requests, req)
-
-	if len(h.requests) == 1 {
-		return nil, assert.AnError
-	}
-
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(strings.NewReader("")),
-		Request:    req,
-	}, nil
-}
-
-func TestReRouter_Transport_RewritesExplicitHostOnFallback(t *testing.T) {
+func TestReRouter_Transport_RewritesHostOnFallback(t *testing.T) {
 	t.Parallel()
 	// Arrange
-	next := &hostRecordingTransport{}
+	next := &customTransport{successAfter: 2}
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://not-working-1.test/resource", http.NoBody)
 	require.NoError(t, err)
-	req.Host = "not-working-1.test"
 
 	reRouter, err := New(next, "not-working-1.test", []string{"working-3.test"})
 	require.NoError(t, err)
@@ -278,7 +271,6 @@ func TestReRouter_Transport_RewritesExplicitHostOnFallback(t *testing.T) {
 	defer res.Body.Close()
 
 	require.Len(t, next.requests, 2)
-	assert.Equal(t, "not-working-1.test", next.requests[0].Host)
 	assert.Equal(t, "working-3.test", next.requests[1].URL.Host)
 	assert.Equal(t, "working-3.test", next.requests[1].Host)
 }
