@@ -108,6 +108,10 @@ func (r *ReRouter) RoundTrip(req *http.Request) (*http.Response, error) {
 
 		newReq.URL.Host = fallback
 
+		if fallback != req.URL.Host && (newReq.Host != "" || newReq.Header.Get("Host") != "") {
+			newReq.Host = fallback
+		}
+
 		if newReq.Header.Get("Host") != "" {
 			newReq.Header.Set("Host", fallback)
 		}
