@@ -238,6 +238,51 @@ func TestReRouter_Transport_PreservesBodyAcrossRequests(t *testing.T) {
 	assert.Equal(t, expected, next.requestBodies)
 }
 
+type hostRecordingTransport struct {
+	requests []*http.Request
+}
+
+func (h *hostRecordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	h.requests = append(h.requests, req)
+
+	if len(h.requests) == 1 {
+		return nil, assert.AnError
+	}
+
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader("")),
+		Request:    req,
+	}, nil
+}
+
+func TestReRouter_Transport_RewritesExplicitHostOnFallback(t *testing.T) {
+	t.Parallel()
+	// Arrange
+	next := &hostRecordingTransport{}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://not-working-1.test/resource", http.NoBody)
+	require.NoError(t, err)
+	req.Host = "not-working-1.test"
+
+	reRouter, err := New(next, "not-working-1.test", []string{"working-3.test"})
+	require.NoError(t, err)
+
+	client := &http.Client{Timeout: timeout, Transport: reRouter}
+
+	// Act
+	res, err := client.Do(req)
+
+	// Assert
+	require.NoError(t, err)
+	defer res.Body.Close()
+
+	require.Len(t, next.requests, 2)
+	assert.Equal(t, "not-working-1.test", next.requests[0].Host)
+	assert.Equal(t, "working-3.test", next.requests[1].URL.Host)
+	assert.Equal(t, "working-3.test", next.requests[1].Host)
+}
+
 func TestReRouter_Transport_ReassignsPrimary(t *testing.T) {
 	t.Parallel()
 	// Arrange
